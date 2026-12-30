@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101827">
+  <meta name="theme-color" content="#0b1220">
   <title>FleetCare</title>
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
@@ -42,19 +42,41 @@
           <button class="tab active" data-tab="orders">Ordens de serviço</button>
           <button class="tab" data-tab="vehicles">Veículos</button>
           <button class="tab" data-tab="stock">Estoque</button>
+          <button class="tab" data-tab="bi">BI</button>
         </nav>
 
         <section id="orders" class="tab-content">
-          <div class="section-head"><div><h2>Ordens de serviço</h2><p class="muted">Acompanhe as manutenções da frota.</p></div><button id="newOrderBtn" class="primary compact">+ Nova OS</button></div>
+          <div class="section-head"><div><h2>Ordens de serviço</h2><p class="muted">Acompanhe e atualize as manutenções da frota.</p></div><button id="newOrderBtn" class="primary compact">+ Nova OS</button></div>
           <div id="ordersList" class="list"><div class="empty">Carregando ordens...</div></div>
         </section>
         <section id="vehicles" class="tab-content hidden">
-          <div class="section-head"><div><h2>Veículos</h2><p class="muted">Cadastro independente da frota.</p></div><button id="newVehicleBtn" class="primary compact">+ Veículo</button></div>
+          <div class="section-head"><div><h2>Veículos</h2><p class="muted">Cadastro da frota. Todos podem cadastrar e editar.</p></div><button id="newVehicleBtn" class="primary compact">+ Veículo</button></div>
           <div id="vehiclesList" class="list"><div class="empty">Carregando veículos...</div></div>
         </section>
         <section id="stock" class="tab-content hidden">
-          <div class="section-head"><div><h2>Estoque de peças</h2><p class="muted">Controle de itens e quantidades.</p></div><button id="newPartBtn" class="primary compact">+ Peça</button></div>
+          <div class="section-head"><div><h2>Estoque de peças</h2><p class="muted">Controle de itens, mínimos e movimentações.</p></div><button id="newPartBtn" class="primary compact">+ Peça</button></div>
           <div id="stockList" class="list"><div class="empty">Carregando estoque...</div></div>
+        </section>
+
+        <section id="bi" class="tab-content hidden">
+          <div class="section-head"><div><h2>Business Intelligence</h2><p class="muted">Indicadores da frota e da oficina.</p></div>
+            <label class="inline-select">Período (OS)
+              <select id="biPeriod">
+                <option value="90" selected>Últimos 90 dias</option>
+                <option value="30">Últimos 30 dias</option>
+                <option value="365">Últimos 12 meses</option>
+                <option value="0">Todo período</option>
+              </select>
+            </label>
+          </div>
+          <div class="bi-kpis" id="biKpis"></div>
+          <div class="bi-grid">
+            <article class="panel chart-card"><h3>OS por status</h3><div id="biStatus" class="chart"></div></article>
+            <article class="panel chart-card"><h3>OS por tipo</h3><div id="biType" class="chart"></div></article>
+            <article class="panel chart-card"><h3>OS por mês</h3><div id="biMonth" class="chart columns"></div></article>
+            <article class="panel chart-card"><h3>Top veículos por OS</h3><div id="biVehicles" class="chart"></div></article>
+            <article class="panel chart-card wide"><h3>Estoque de peças <span class="muted">— quantidade vs. mínimo</span></h3><div id="biStock" class="chart meters"></div></article>
+          </div>
         </section>
         <p id="appMsg" class="message"></p>
       </div>
@@ -62,13 +84,14 @@
   </main>
 
   <dialog id="modal">
-    <form id="modalForm" method="dialog">
-      <div class="modal-head"><h2 id="modalTitle">Novo registro</h2><button type="button" id="closeModal" class="ghost">✕</button></div>
+    <form id="modalForm">
+      <div class="modal-head"><h2 id="modalTitle">Novo registro</h2><button type="button" id="closeModal" class="ghost icon">✕</button></div>
       <div id="modalFields"></div>
       <button class="primary full" type="submit">Salvar</button>
       <p id="modalMsg" class="message"></p>
     </form>
   </dialog>
+  <div id="tooltip" class="tooltip hidden" role="status"></div>
   <script src="app.js"></script>
 </body>
 </html>

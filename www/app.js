@@ -2,27 +2,269 @@ const cfg = window.FLEETCARE_CONFIG || {};
 const configured = cfg.supabaseUrl && cfg.supabaseAnonKey &&
   !cfg.supabaseUrl.includes("COLE_AQUI") && !cfg.supabaseAnonKey.includes("COLE_AQUI");
 const db = configured && window.supabase ? window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey) : null;
-let currentUser = null, profile = null, modalType = null;
+let currentUser = null, profile = null;
+const state = { orders: [], vehicles: [], parts: [], profiles: [] };
 const $ = id => document.getElementById(id);
 const say = (id,msg) => $(id).textContent = msg || "";
-function escapeHtml(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&quot;","'":"&#39;"}[c]));
+const num = v => Number(v??0)||0;
+const brl = v => num(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const fmtN = v => { const n=num(v); return n%1?n.toLocaleString("pt-BR",{maximumFractionDigits:2}):String(n); };
+const fmtD = iso => new Date(iso).toLocaleDateString("pt-BR");
+const STATUSES = [
+  {v:"aberta",label:"Aberta",chip:"neutral",next:{to:"em_manutencao",label:"Iniciar manutenção"}},
+  {v:"em_manutencao",label:"Em manutenção",chip:"blue",next:{to:"aguardando_aprovacao",label:"P/ aprovação"}},
+  {v:"aguardando_aprovacao",label:"Aguardando aprovação",chip:"warn",next:{to:"concluida",label:"Concluir"}},
+  {v:"concluida",label:"Concluída",chip:"good",next:{to:"liberada",label:"Liberar veículo"}},
+  {v:"liberada",label:"Liberada",chip:"neutral",next:null}
+];
+const STATUS = Object.fromEntries(STATUSES.map(s=>[s.v,s]));
+const TYPES = [["preventiva","Preventiva"],["corretiva","Corretiva"],["eletrica","Elétrica"],["hidraulica","Hidráulica"],["revisao","Revisão"],["outros","Outros"]];
+const TYPE = Object.fromEntries(TYPES);
+const PRIORITIES = [["normal","Normal"],["alta","Alta"],["urgente","Urgente"]];
+const PRIORITY_CHIP = {normal:"neutral",alta:"warn",urgente:"crit"};
+const PRIORITY_LABEL = Object.fromEntries(PRIORITIES);
 function requireDb(){if(!db) throw new Error("Configure a URL e a chave anon do Supabase no arquivo www/config.js antes de usar.");}
+
+async function loadAll(){
+  const [o,v,p,pr] = await Promise.all([
+    db.from("work_orders").select("*, vehicles(plate,model)").order("created_at",{ascending:false}),
+    db.from("vehicles").select("*").order("created_at",{ascending:false}),
+    db.from("parts").select("*").order("name"),
+    db.from("profiles").select("id,full_name,role").order("full_name")
+  ]);
+  if(o.error) throw o.error; if(v.error) throw v.error; if(p.error) throw p.error;
+  state.orders=o.data||[]; state.vehicles=v.data||[]; state.parts=p.data||[];
+  state.profiles=pr.data||[]; // se falhar a leitura de perfis, segue sem atribuição
+}
+
+function render(){
+  $("vehiclesCount").textContent=state.vehicles.length;
+  $("openCount").textContent=state.orders.filter(x=>!["concluida","liberada"].includes(x.status)).length;
+  $("maintenanceCount").textContent=state.orders.filter(x=>x.status==="em_manutencao").length;
+  renderOrders(); renderVehicles(); renderStock(); renderBI();
+}
+
+function renderOrders(){
+  const el=$("ordersList");
+  el.innerHTML=state.orders.length?state.orders.map(o=>{
+    const st=STATUS[o.status]||STATUSES[0];
+    const vehicle=o.vehicles?`${esc(o.vehicles.plate)} · ${esc(o.vehicles.model)}`:"Veículo";
+    const assigned=state.profiles.find(p=>p.id===o.assigned_to)?.full_name;
+    const cost=num(o.actual_cost)>0?`<span class="cost">Realizado: ${brl(o.actual_cost)}</span>`:num(o.estimated_cost)>0?`<span class="cost">Estimado: ${brl(o.estimated_cost)}</span>`:"";
+    const flow=st.next?`<button class="btn-mini flow" data-flow="${o.id}|${st.next.to}">${st.next.label}</button>`:"";
+    return `<div class="item"><div class="body"><b>OS #${o.id} · ${vehicle}</b>
+    <small>${esc(o.description)}${assigned?` · Resp.: ${esc(assigned)}`:""} · ${fmtD(o.created_at)}</small>
+    <div class="item-meta"><span class="badge">${esc(TYPE[o.type]||"Outros")}</span>
+    <span class="chip ${st.chip}"><i></i>${st.label}</span>
+    ${o.priority!=="normal"?`<span class="chip ${PRIORITY_CHIP[o.priority]}"><i></i>${PRIORITY_LABEL[o.priority]||esc(o.priority)}</span>`:""}
+    ${cost}</div>
+    ${o.mechanic_notes?`<small>Notas: ${esc(o.mechanic_notes)}</small>`:""}</div>
+    <div class="item-actions">${flow}<button class="btn-mini" data-edit-os="${o.id}">Editar</button></div></div>`;
+  }).join(""):'<div class="empty">Nenhuma ordem de serviço.</div>';
+}
+function renderVehicles(){
+  const el=$("vehiclesList");
+  const chip={ativo:"good",manutencao:"warn",inativo:"neutral"};
+  el.innerHTML=state.vehicles.length?state.vehicles.map(x=>`<div class="item"><div class="body">
+  <b>${esc(x.plate)} · ${esc(x.model)}</b><small>${esc(x.brand||"—")} ${x.year?("· "+esc(x.year)):""}</small></div>
+  <div class="item-actions"><span class="chip ${chip[x.status]||"neutral"}"><i></i>${esc(x.status||"ativo")}</span>
+  <button class="btn-mini" data-edit-vehicle="${x.id}">Editar</button></div></div>`).join(""):'<div class="empty">Nenhum veículo cadastrado.</div>';
+}
+function renderStock(){
+  const el=$("stockList");
+  el.innerHTML=state.parts.length?state.parts.map(p=>{
+    const qty=num(p.quantity),min=num(p.minimum_quantity);
+    const low=qty<=min, warn=!low&&min>0&&qty<=min*2;
+    return `<div class="item"><div class="body"><b>${esc(p.name)}</b>
+    <small>${esc(p.code||"Sem código")} · mínimo ${fmtN(p.minimum_quantity)} ${esc(p.unit||"un.")}</small></div>
+    <div class="item-actions">${low?'<span class="chip crit"><i></i>Abaixo do mínimo</span>':warn?'<span class="chip warn"><i></i>Atenção</span>':""}
+    <span class="pill">${fmtN(p.quantity)} ${esc(p.unit||"un.")}</span>
+    <button class="btn-mini flow" data-mov="entrada|${p.id}">Entrada</button>
+    <button class="btn-mini flow" data-mov="saida|${p.id}">Saída</button>
+    <button class="btn-mini" data-edit-part="${p.id}">Editar</button></div></div>`;
+  }).join(""):'<div class="empty">Nenhuma peça cadastrada.</div>';
+}
+
+/* ===== BI ===== */
+function barRows(rows,cls){
+  const max=Math.max(...rows.map(r=>r.count),1);
+  return rows.map(r=>`<div class="bar-row" tabindex="0" data-tip-title="${esc(r.tip)}" data-tip-sub="${esc(r.sub)}">
+  <span class="name">${esc(r.name)}</span>
+  <span class="track"><span class="fill ${cls}" style="width:${r.count?Math.max(2,r.count/max*100):0}%"></span></span>
+  <span class="val">${r.count}</span></div>`).join("");
+}
+function renderBI(){
+  const days=Number($("biPeriod").value);
+  const cutoff=days>0?Date.now()-days*864e5:null;
+  const orders=state.orders.filter(o=>!cutoff||new Date(o.created_at)>=cutoff);
+  const lowParts=state.parts.filter(p=>num(p.quantity)<=num(p.minimum_quantity));
+  const spent=orders.reduce((s,o)=>s+num(o.actual_cost),0);
+  const kpis=[
+    ["OS no período",orders.length,"ordens de serviço"],
+    ["Abertas",orders.filter(o=>o.status==="aberta").length,"aguardando atendimento"],
+    ["Em manutenção",orders.filter(o=>o.status==="em_manutencao").length,"na oficina agora"],
+    ["Concluídas",orders.filter(o=>["concluida","liberada"].includes(o.status)).length,"inclui liberadas"],
+    ["Custo realizado",brl(spent),"soma dos custos reais"],
+    ["Estoque baixo",lowParts.length,"itens abaixo do mínimo"]
+  ];
+  $("biKpis").innerHTML=kpis.map(([l,v,s],i)=>`<article class="tile${i===5&&lowParts.length?" alert":""}"><span>${l}</span><strong>${v}</strong><small>${s}</small></article>`).join("");
+
+  const stTotal=orders.length;
+  $("biStatus").innerHTML=stTotal?barRows(STATUSES.map(s=>{const count=orders.filter(o=>o.status===s.v).length;
+    return {name:s.label,count,tip:`${s.label} — ${count} OS`,sub:`${stTotal?Math.round(count/stTotal*100):0}% do período`};}),"c1")
+    :'<div class="bi-empty">Sem OS no período selecionado.</div>';
+
+  const byType=TYPES.map(([v,l])=>[l,orders.filter(o=>o.type===v).length]).filter(([,c])=>c>0).sort((a,b)=>b[1]-a[1]);
+  $("biType").innerHTML=byType.length?barRows(byType.map(([name,count])=>({name,count,tip:`${name} — ${count} OS`,sub:`${stTotal?Math.round(count/stTotal*100):0}% do período`})),
+    "c2"):'<div class="bi-empty">Sem OS no período selecionado.</div>';
+
+  const months=[];const now=new Date();
+  for(let i=5;i>=0;i--){const d=new Date(now.getFullYear(),now.getMonth()-i,1);
+    months.push({key:`${d.getFullYear()}-${d.getMonth()}`,name:d.toLocaleString("pt-BR",{month:"short"}).replace(".",""),
+    full:d.toLocaleString("pt-BR",{month:"long",year:"numeric"}),count:0});}
+  orders.forEach(o=>{const d=new Date(o.created_at);const m=months.find(m=>m.key===`${d.getFullYear()}-${d.getMonth()}`);if(m)m.count++;});
+  const mMax=Math.max(...months.map(m=>m.count),1);
+  $("biMonth").innerHTML=months.map(m=>`<div class="col-wrap" tabindex="0" data-tip-title="${esc(m.full)}" data-tip-sub="${m.count} OS">
+  <span class="val">${m.count}</span><span class="col" style="height:${m.count?Math.max(2,m.count/mMax*100):0}%"></span>
+  <span class="name">${m.name}</span></div>`).join("");
+
+  const byVehicle={};
+  orders.forEach(o=>{const k=o.vehicle_id;byVehicle[k]=(byVehicle[k]||0)+1;});
+  const top=Object.entries(byVehicle).map(([id,count])=>{const v=state.vehicles.find(v=>String(v.id)===String(id));
+    return {name:v?`${v.plate}`:"Veículo #"+id,count,tip:(v?`${v.plate} · ${v.model}`:"Veículo #"+id)+` — ${count} OS`,sub:count===1?"1 OS no período":`${count} OS no período`};})
+    .sort((a,b)=>b.count-a.count).slice(0,5);
+  $("biVehicles").innerHTML=top.length?barRows(top,"c1"):'<div class="bi-empty">Sem OS no período selecionado.</div>';
+
+  const rows=state.parts.map(p=>{
+    const qty=num(p.quantity),min=num(p.minimum_quantity);
+    const sev=qty<=min?"danger":(min>0&&qty<=min*2)?"warnm":"ok";
+    return {p,qty,min,sev,pct:min>0?Math.min(100,qty/min*100):(qty>0?100:0)};})
+    .sort((a,b)=>({danger:0,warnm:1,ok:2}[a.sev]-{danger:0,warnm:1,ok:2}[b.sev])||a.pct-b.pct);
+  $("biStock").innerHTML=rows.length?rows.map(r=>`<div class="meter-row ${r.sev}" tabindex="0"
+  data-tip-title="${esc(r.p.name)}" data-tip-sub="Atual: ${fmtN(r.qty)} ${esc(r.p.unit||"un.")} · Mínimo: ${fmtN(r.min)}">
+  <span class="name">${esc(r.p.name)}</span>
+  <span class="track"><span class="fill" style="width:${r.pct}%"></span></span>
+  <span class="val">${fmtN(r.qty)}/${fmtN(r.min)} ${esc(r.p.unit||"un.")}
+  ${r.sev==="danger"?'<span class="meter-chip danger">Abaixo do mínimo</span>':r.sev==="warnm"?'<span class="meter-chip warnm">Atenção</span>':""}</span></div>`).join("")
+  :'<div class="bi-empty">Nenhuma peça cadastrada.</div>';
+}
+
+/* ===== Modal ===== */
+let modalType=null,editId=null,movDir=null;
+function field(label,name,type="text",required=true,extra=""){return `<label>${label}<input name="${name}" type="${type}" ${required?"required":""} ${extra}></label>`;}
+function select(label,name,options,selected=""){
+  return `<label>${label}<select name="${name}">${options.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(selected)?" selected":""}>${esc(l)}</option>`).join("")}</select></label>`;
+}
+function openModal(type,id=null,dir=null){
+  modalType=type;editId=id;movDir=dir;
+  const M=$("modalFields");$("modalMsg").textContent="";
+  if(type==="os"){
+    const o=id?state.orders.find(x=>x.id===id):null;
+    $("modalTitle").textContent=o?`Editar OS #${o.id}`:"Nova ordem de serviço";
+    const vOpts=state.vehicles.map(v=>[v.id,`${v.plate} · ${v.model}`]);
+    const pOpts=[["","Não atribuída"],...state.profiles.map(p=>[p.id,p.full_name||"(sem nome)"])];
+    M.innerHTML=(o?"":`<p class="modal-context">Novo veículo? Cadastre na aba Veículos antes de abrir a OS.</p>`)+
+      `<div class="form-row">${select("Veículo","vehicle_id",vOpts,o?.vehicle_id)}${select("Tipo de manutenção","type",TYPES,o?.type||"corretiva")}</div>`+
+      `<label>Descrição do problema<textarea name="description" rows="2" required>${esc(o?.description||"")}</textarea></label>`+
+      `<div class="form-row">${select("Prioridade","priority",PRIORITIES,o?.priority||"normal")}${select("Responsável","assigned_to",pOpts,o?.assigned_to||"")}</div>`+
+      `<div class="form-row">${field("Custo estimado (R$)","estimated_cost","number",false,o?`step="0.01" min="0" value="${num(o.estimated_cost)}"`:'step="0.01" min="0" placeholder="0,00"')}${field("Custo realizado (R$)","actual_cost","number",false,o?`step="0.01" min="0" value="${num(o.actual_cost)}"`:'step="0.01" min="0" placeholder="0,00"')}</div>`+
+      (o?`<div class="form-row">${select("Status","status",STATUSES.map(s=>[s.v,s.label]),o.status)}<span></span></div>
+      <label>Notas do mecânico<textarea name="mechanic_notes" rows="2">${esc(o.mechanic_notes||"")}</textarea></label>`:"");
+  }else if(type==="vehicle"){
+    const v=id?state.vehicles.find(x=>x.id===id):null;
+    $("modalTitle").textContent=v?`Editar ${v.plate}`:"Cadastrar veículo";
+    M.innerHTML=`<div class="form-row">${field("Placa","plate","text",true,v?`value="${esc(v.plate)}" style="text-transform:uppercase"`:'style="text-transform:uppercase" placeholder="ABC1D23"')}${field("Modelo","model","text",true,v?`value="${esc(v.model)}"`:"")}</div>`+
+      `<div class="form-row">${field("Marca","brand","text",false,v?`value="${esc(v.brand||"")}"`:"")}${field("Ano","year","number",false,v?`value="${v.year||""}" min="1950" max="2100"`:'min="1950" max="2100"')}</div>`+
+      select("Status do veículo","vstatus",[["ativo","Ativo"],["manutencao","Em manutenção"],["inativo","Inativo"]],v?.status||"ativo");
+  }else if(type==="part"){
+    const p=id?state.parts.find(x=>x.id===id):null;
+    $("modalTitle").textContent=p?`Editar ${p.name}`:"Cadastrar peça";
+    M.innerHTML=field("Nome da peça","name","text",true,p?`value="${esc(p.name)}"`:"")+
+      `<div class="form-row">${field("Código","code","text",false,p?`value="${esc(p.code||"")}"`:"")}${field("Unidade","unit","text",false,p?`value="${esc(p.unit||"un.")}"`:'placeholder="un., L, kg, m"')}</div>`+
+      `<div class="form-row">${field("Quantidade","quantity","number",true,p?`step="0.01" min="0" value="${num(p.quantity)}"`:'step="0.01" min="0"')}${field("Estoque mínimo","minimum_quantity","number",false,p?`step="0.01" min="0" value="${num(p.minimum_quantity)}"`:'step="0.01" min="0" placeholder="0"')}</div>`;
+  }else if(type==="mov"){
+    const p=state.parts.find(x=>x.id===id);
+    $("modalTitle").textContent=dir==="entrada"?"Entrada de estoque":"Saída de estoque";
+    M.innerHTML=`<p class="modal-context">${esc(p.name)} — atual: ${fmtN(p.quantity)} ${esc(p.unit||"un.")} · mínimo ${fmtN(p.minimum_quantity)}</p>`+
+      field("Quantidade","quantity","number",true,'step="0.01" min="0.01" autofocus');
+  }
+  $("modal").showModal();
+}
+async function saveModal(e){
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(e.target).entries());
+  try{
+    if(modalType==="os"){
+      const payload={vehicle_id:Number(data.vehicle_id),description:data.description.trim(),type:data.type,priority:data.priority,
+        assigned_to:data.assigned_to||null,estimated_cost:num(data.estimated_cost),actual_cost:num(data.actual_cost)};
+      if(editId){if(data.status)payload.status=data.status;payload.mechanic_notes=data.mechanic_notes?.trim()||null;
+        await db.from("work_orders").update(payload).eq("id",editId);}
+      else {payload.created_by=currentUser.id;payload.status="aberta";
+        await db.from("work_orders").insert(payload);}
+    }else if(modalType==="vehicle"){
+      const payload={plate:data.plate.trim().toUpperCase(),model:data.model.trim(),brand:data.brand?.trim()||null,
+        year:data.year?Number(data.year):null,status:data.vstatus};
+      if(editId) await db.from("vehicles").update(payload).eq("id",editId);
+      else await db.from("vehicles").insert(payload);
+    }else if(modalType==="part"){
+      const payload={name:data.name.trim(),code:data.code?.trim()||null,quantity:num(data.quantity),
+        minimum_quantity:num(data.minimum_quantity),unit:data.unit?.trim()||"un."};
+      if(editId) await db.from("parts").update(payload).eq("id",editId);
+      else await db.from("parts").insert(payload);
+    }else if(modalType==="mov"){
+      const p=state.parts.find(x=>x.id===editId);
+      const qty=num(data.quantity);
+      const delta=movDir==="entrada"?qty:-qty;
+      if(delta<0&&num(p.quantity)+delta<0) throw new Error(`Estoque insuficiente: há apenas ${fmtN(p.quantity)} ${p.unit||"un."}.`);
+      const {error}=await db.from("part_movements").insert({part_id:p.id,movement_type:movDir,quantity:qty,created_by:currentUser.id});
+      if(error) throw error;
+      await db.from("parts").update({quantity:num(p.quantity)+delta}).eq("id",p.id);
+    }
+    $("modal").close();await loadAll();render();say("appMsg","Registro salvo com sucesso.");
+  }catch(err){say("modalMsg",err.message);}
+}
+
+/* ===== Tooltip ===== */
+const tip=$("tooltip");
+function showTip(el,x,y){
+  tip.innerHTML=`<b>${esc(el.dataset.tipTitle||"")}</b><small>${esc(el.dataset.tipSub||"")}</small>`;
+  tip.classList.remove("hidden");
+  const r=tip.getBoundingClientRect();
+  tip.style.left=Math.min(x+12,innerWidth-r.width-8)+"px";
+  tip.style.top=Math.min(y+14,innerHeight-r.height-8)+"px";
+}
+document.addEventListener("mouseover",e=>{const el=e.target.closest("[data-tip-title]");if(el)showTip(el,e.clientX,e.clientY);else tip.classList.add("hidden");});
+document.addEventListener("focusin",e=>{const el=e.target.closest("[data-tip-title]");if(el){const r=el.getBoundingClientRect();showTip(el,r.left+r.width/2,r.bottom);}else tip.classList.add("hidden");});
+document.addEventListener("focusout",()=>tip.classList.add("hidden"));
+
+/* ===== Ações de lista (delegação) ===== */
+document.addEventListener("click",async e=>{
+  const flow=e.target.closest("[data-flow]");
+  if(flow){const [id,status]=flow.dataset.flow.split("|");
+    try{await db.from("work_orders").update({status}).eq("id",Number(id));await loadAll();render();say("appMsg","Status atualizado.");}
+    catch(err){say("appMsg",err.message);}return;}
+  const edOs=e.target.closest("[data-edit-os]");if(edOs)return openModal("os",Number(edOs.dataset.editOs));
+  const edV=e.target.closest("[data-edit-vehicle]");if(edV)return openModal("vehicle",Number(edV.dataset.editVehicle));
+  const edP=e.target.closest("[data-edit-part]");if(edP)return openModal("part",Number(edP.dataset.editPart));
+  const mv=e.target.closest("[data-mov]");if(mv){const [dir,id]=mv.dataset.mov.split("|");return openModal("mov",Number(id),dir);}
+});
+
+/* ===== Auth e boot ===== */
 async function login(e){e.preventDefault();try{requireDb();say("loginMsg","Entrando...");const {data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(error)throw error;currentUser=data.user;await showApp();}catch(err){say("loginMsg",err.message);}}
-async function showApp(){ $("login").classList.add("hidden");$("main").classList.remove("hidden");const {data}=await db.from("profiles").select("*").eq("id",currentUser.id).maybeSingle();profile=data;say("userRole",data?`Perfil: ${data.role==="admin"?"Administrador":"Mecânico"}`:"Perfil ainda não configurado");await refresh();}
-async function refresh(){try{const [v,o,p]=await Promise.all([db.from("vehicles").select("*").order("created_at",{ascending:false}),db.from("work_orders").select("*, vehicles(plate,model)").order("created_at",{ascending:false}),db.from("parts").select("*").order("name")]);if(v.error)throw v.error;if(o.error)throw o.error;if(p.error)throw p.error;
-$("vehiclesCount").textContent=v.data.length;$("openCount").textContent=o.data.filter(x=>!["concluida","liberada"].includes(x.status)).length;$("maintenanceCount").textContent=o.data.filter(x=>x.status==="em_manutencao").length;
-$("vehiclesList").innerHTML=v.data.length?v.data.map(x=>`<div class="item"><div><b>${escapeHtml(x.plate)} · ${escapeHtml(x.model)}</b><small>${escapeHtml(x.brand||"")} ${escapeHtml(x.year||"")}</small></div><span class="pill">${escapeHtml(x.status||"Ativo")}</span></div>`).join(""):'<div class="empty">Nenhum veículo cadastrado.</div>';
-$("ordersList").innerHTML=o.data.length?o.data.map(x=>`<div class="item"><div><b>OS #${x.id} · ${escapeHtml(x.vehicles?.plate||"Veículo")}</b><small>${escapeHtml(x.description)} · ${new Date(x.created_at).toLocaleDateString("pt-BR")}</small></div><span class="pill">${escapeHtml(x.status.replaceAll("_"," "))}</span></div>`).join(""):'<div class="empty">Nenhuma ordem de serviço.</div>';
-$("stockList").innerHTML=p.data.length?p.data.map(x=>`<div class="item"><div><b>${escapeHtml(x.name)}</b><small>${escapeHtml(x.code||"Sem código")}</small></div><span class="pill">${x.quantity} ${escapeHtml(x.unit||"un.")}</span></div>`).join(""):'<div class="empty">Nenhuma peça cadastrada.</div>';
-}catch(err){say("appMsg",err.message);}}
-function field(label,name,type="text",required=true){return `<label>${label}<input name="${name}" type="${type}" ${required?"required":""}></label>`;}
-function openModal(type){modalType=type;const admin=profile?.role==="admin";if(!admin){say("appMsg","Somente o administrador pode cadastrar veículos e peças. Mecânicos podem abrir ordens de serviço.");if(type!=="order")return;}
-$("modalTitle").textContent=type==="vehicle"?"Cadastrar veículo":type==="part"?"Cadastrar peça":"Abrir ordem de serviço";
-$("modalFields").innerHTML=type==="vehicle"?field("Placa","plate")+field("Modelo","model")+field("Marca","brand", "text",false)+field("Ano","year","number",false):type==="part"?field("Nome da peça","name")+field("Código","code","text",false)+field("Quantidade","quantity","number")+field("Unidade","unit"):field("ID do veículo","vehicle_id","number")+field("Descrição do problema","description")+`<label>Prioridade<select name="priority"><option>normal</option><option>alta</option><option>urgente</option></select></label>`;
-$("modalMsg").textContent="";$("modal").showModal();}
-async function saveModal(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());try{let table,payload;if(modalType==="vehicle"){table="vehicles";payload={...data,year:data.year?Number(data.year):null};}else if(modalType==="part"){table="parts";payload={...data,quantity:Number(data.quantity)};}else{table="work_orders";payload={...data,vehicle_id:Number(data.vehicle_id),created_by:currentUser.id,status:"aberta"};}
-const {error}=await db.from(table).insert(payload);if(error)throw error;$("modal").close();e.target.reset();await refresh();say("appMsg","Registro salvo com sucesso.");}catch(err){say("modalMsg",err.message);}}
-$("loginForm").addEventListener("submit",login);$("modalForm").addEventListener("submit",saveModal);$("newOrderBtn").onclick=()=>openModal("order");$("newVehicleBtn").onclick=()=>openModal("vehicle");$("newPartBtn").onclick=()=>openModal("part");$("closeModal").onclick=()=>$("modal").close();
+async function showApp(){
+  $("login").classList.add("hidden");$("main").classList.remove("hidden");
+  const {data}=await db.from("profiles").select("*").eq("id",currentUser.id).maybeSingle();profile=data;
+  say("userRole",data?`Perfil: ${data.role==="admin"?"Administrador":"Mecânico"} · edição liberada para todos`:"Perfil ainda não configurado");
+  try{await loadAll();render();}catch(err){say("appMsg",err.message);}
+}
+$("loginForm").addEventListener("submit",login);
+$("modalForm").addEventListener("submit",saveModal);
+$("newOrderBtn").onclick=()=>openModal("os");
+$("newVehicleBtn").onclick=()=>openModal("vehicle");
+$("newPartBtn").onclick=()=>openModal("part");
+$("closeModal").onclick=()=>$("modal").close();
+$("biPeriod").onchange=renderBI;
 $("logout").onclick=async()=>{await db.auth.signOut();currentUser=null;$("main").classList.add("hidden");$("login").classList.remove("hidden");};
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));document.querySelectorAll(".tab-content").forEach(x=>x.classList.add("hidden"));b.classList.add("active");$(b.dataset.tab).classList.remove("hidden");});
 (async()=>{if(!db){say("loginMsg","Configuração pendente: conecte um projeto Supabase para habilitar o acesso online.");return;}const {data}=await db.auth.getSession();if(data.session){currentUser=data.session.user;await showApp();}})();
