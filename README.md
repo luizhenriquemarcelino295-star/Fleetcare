@@ -2,7 +2,9 @@
 
 ## O que está incluído
 - Interface web responsiva com login (Supabase Auth).
-- Ordens de serviço com tipo de manutenção (preventiva, corretiva, elétrica, hidráulica, revisão), prioridade, responsável, custos e notas do mecânico.
+- Ordens de serviço com serviço realizado (troca de óleo, troca de pneu, freios, revisão, etc.), tipo (preventiva, corretiva, elétrica...), prioridade, responsável, custos e notas do mecânico.
+- Controle por quilometragem: km do veículo e km da próxima manutenção em cada registro, com odômetro atualizado automaticamente e painel de próximas trocas no BI.
+- Veículos como liberados ou com restrição, em abas separadas.
 - Fluxo de status da OS: aberta → em manutenção → aguardando aprovação → concluída → liberada.
 - Estoque de peças com mínimo, alertas e movimentações de entrada/saída.
 - Aba de BI com KPIs, OS por status/tipo/mês/veículo e medidores de estoque.
@@ -19,7 +21,9 @@
 6. Crie os usuários mecânicos em Authentication > Users e cadastre o perfil de cada um na tabela `profiles`, com role `mechanic`.
 
 ## Atualizar um projeto que já rodou o schema antigo
-Execute `supabase/migration_v2.sql` no SQL Editor. Ela adiciona o campo `type` das OS, o trigger de timestamps e libera edição para todos os usuários autenticados.
+- Se as tabelas foram criadas **antes** dos tipos de manutenção: rode `supabase/migration_v2.sql`.
+- Se faltam apenas os campos de km e serviço (veículos/OS sem `odometer_km`): rode `supabase/migration_v3.sql`.
+- Instalação nova: só `supabase/schema.sql`, que já inclui tudo.
 
 **Nunca coloque a chave `service_role` no aplicativo.**
 

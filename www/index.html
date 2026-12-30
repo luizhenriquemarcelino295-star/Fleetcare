@@ -40,7 +40,8 @@
 
         <nav class="tabs">
           <button class="tab active" data-tab="orders">Ordens de serviço</button>
-          <button class="tab" data-tab="vehicles">Veículos</button>
+          <button class="tab" data-tab="vehicles_free">Veículos liberados</button>
+          <button class="tab" data-tab="vehicles_restricted">Com restrição</button>
           <button class="tab" data-tab="stock">Estoque</button>
           <button class="tab" data-tab="bi">BI</button>
         </nav>
@@ -49,9 +50,13 @@
           <div class="section-head"><div><h2>Ordens de serviço</h2><p class="muted">Acompanhe e atualize as manutenções da frota.</p></div><button id="newOrderBtn" class="primary compact">+ Nova OS</button></div>
           <div id="ordersList" class="list"><div class="empty">Carregando ordens...</div></div>
         </section>
-        <section id="vehicles" class="tab-content hidden">
-          <div class="section-head"><div><h2>Veículos</h2><p class="muted">Cadastro da frota. Todos podem cadastrar e editar.</p></div><button id="newVehicleBtn" class="primary compact">+ Veículo</button></div>
-          <div id="vehiclesList" class="list"><div class="empty">Carregando veículos...</div></div>
+        <section id="vehicles_free" class="tab-content hidden">
+          <div class="section-head"><div><h2>Veículos liberados</h2><p class="muted">Prontos para operar. Todos podem cadastrar e editar.</p></div><button id="newVehicleBtn" class="primary compact">+ Veículo</button></div>
+          <div id="vehiclesListFree" class="list"><div class="empty">Carregando veículos...</div></div>
+        </section>
+        <section id="vehicles_restricted" class="tab-content hidden">
+          <div class="section-head"><div><h2>Veículos com restrição</h2><p class="muted">Não liberados para operação — aguardam manutenção ou liberação.</p></div><button id="newVehicleBtn2" class="primary compact">+ Veículo</button></div>
+          <div id="vehiclesListRestricted" class="list"><div class="empty">Carregando veículos...</div></div>
         </section>
         <section id="stock" class="tab-content hidden">
           <div class="section-head"><div><h2>Estoque de peças</h2><p class="muted">Controle de itens, mínimos e movimentações.</p></div><button id="newPartBtn" class="primary compact">+ Peça</button></div>
@@ -75,6 +80,7 @@
             <article class="panel chart-card"><h3>OS por tipo</h3><div id="biType" class="chart"></div></article>
             <article class="panel chart-card"><h3>OS por mês</h3><div id="biMonth" class="chart columns"></div></article>
             <article class="panel chart-card"><h3>Top veículos por OS</h3><div id="biVehicles" class="chart"></div></article>
+            <article class="panel chart-card wide"><h3>Próximas manutenções por km <span class="muted">— pela última OS com próxima troca registrada</span></h3><div id="biNext" class="chart meters"></div></article>
             <article class="panel chart-card wide"><h3>Estoque de peças <span class="muted">— quantidade vs. mínimo</span></h3><div id="biStock" class="chart meters"></div></article>
           </div>
         </section>

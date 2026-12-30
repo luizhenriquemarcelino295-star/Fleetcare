@@ -7,10 +7,12 @@ const state = { orders: [], vehicles: [], parts: [], profiles: [] };
 const $ = id => document.getElementById(id);
 const say = (id,msg) => $(id).textContent = msg || "";
 const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&quot;","'":"&#39;"}[c]));
-const num = v => Number(v??0)||0;
+const num = v => { const n=Number(v); return Number.isFinite(n)?n:0; };
 const brl = v => num(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
-const fmtN = v => { const n=num(v); return n%1?n.toLocaleString("pt-BR",{maximumFractionDigits:2}):String(n); };
+const fmtN = v => { const n=num(v); return n%1?n.toLocaleString("pt-BR",{maximumFractionDigits:2}):n.toLocaleString("pt-BR"); };
+const fmtKm = v => num(v).toLocaleString("pt-BR")+" km";
 const fmtD = iso => new Date(iso).toLocaleDateString("pt-BR");
+const kmOrNull = v => v===""||v==null?null:num(v);
 const STATUSES = [
   {v:"aberta",label:"Aberta",chip:"neutral",next:{to:"em_manutencao",label:"Iniciar manutenção"}},
   {v:"em_manutencao",label:"Em manutenção",chip:"blue",next:{to:"aguardando_aprovacao",label:"P/ aprovação"}},
@@ -21,9 +23,13 @@ const STATUSES = [
 const STATUS = Object.fromEntries(STATUSES.map(s=>[s.v,s]));
 const TYPES = [["preventiva","Preventiva"],["corretiva","Corretiva"],["eletrica","Elétrica"],["hidraulica","Hidráulica"],["revisao","Revisão"],["outros","Outros"]];
 const TYPE = Object.fromEntries(TYPES);
+const SERVICES = [["troca_oleo","Troca de óleo"],["troca_pneu","Troca de pneu"],["freios","Freios"],["revisao","Revisão geral"],["eletrica","Elétrica"],["suspensao","Suspensão"],["ar_condicionado","Ar-condicionado"],["outros","Outros"]];
+const SERVICE = Object.fromEntries(SERVICES);
 const PRIORITIES = [["normal","Normal"],["alta","Alta"],["urgente","Urgente"]];
 const PRIORITY_CHIP = {normal:"neutral",alta:"warn",urgente:"crit"};
 const PRIORITY_LABEL = Object.fromEntries(PRIORITIES);
+const VSTATUS = [["liberado","Liberado"],["restricao","Com restrição"]];
+const VSTATUS_LABEL = {liberado:"Liberado",restricao:"Com restrição",ativo:"Liberado",manutencao:"Com restrição",inativo:"Inativo"};
 function requireDb(){if(!db) throw new Error("Configure a URL e a chave anon do Supabase no arquivo www/config.js antes de usar.");}
 function friendlyDbError(err){
   if(err&&(err.code==="PGRST205"||/Could not find the table|schema cache/i.test(err.message||"")))
@@ -33,14 +39,14 @@ function friendlyDbError(err){
 
 async function loadAll(){
   const [o,v,p,pr] = await Promise.all([
-    db.from("work_orders").select("*, vehicles(plate,model)").order("created_at",{ascending:false}),
+    db.from("work_orders").select("*, vehicles(plate,model,odometer_km)").order("created_at",{ascending:false}),
     db.from("vehicles").select("*").order("created_at",{ascending:false}),
     db.from("parts").select("*").order("name"),
     db.from("profiles").select("id,full_name,role").order("full_name")
   ]);
   if(o.error) throw friendlyDbError(o.error); if(v.error) throw friendlyDbError(v.error); if(p.error) throw friendlyDbError(p.error);
   state.orders=o.data||[]; state.vehicles=v.data||[]; state.parts=p.data||[];
-  state.profiles=pr.error?[]:(pr.data||[]); // sem leitura de perfis, segue sem atribuição
+  state.profiles=pr.error?[]:(pr.data||[]);
 }
 
 function render(){
@@ -57,24 +63,30 @@ function renderOrders(){
     const vehicle=o.vehicles?`${esc(o.vehicles.plate)} · ${esc(o.vehicles.model)}`:"Veículo";
     const assigned=state.profiles.find(p=>p.id===o.assigned_to)?.full_name;
     const cost=num(o.actual_cost)>0?`<span class="cost">Realizado: ${brl(o.actual_cost)}</span>`:num(o.estimated_cost)>0?`<span class="cost">Estimado: ${brl(o.estimated_cost)}</span>`:"";
+    const km=o.current_km!=null||o.next_km!=null?`<span class="cost">${o.current_km!=null?"Km "+esc(fmtKm(o.current_km)):""}${o.next_km!=null?" · próx. "+esc(fmtKm(o.next_km)):""}</span>`:"";
     const flow=st.next?`<button class="btn-mini flow" data-flow="${o.id}|${st.next.to}">${st.next.label}</button>`:"";
     return `<div class="item"><div class="body"><b>OS #${o.id} · ${vehicle}</b>
     <small>${esc(o.description)}${assigned?` · Resp.: ${esc(assigned)}`:""} · ${fmtD(o.created_at)}</small>
-    <div class="item-meta"><span class="badge">${esc(TYPE[o.type]||"Outros")}</span>
+    <div class="item-meta"><span class="badge">${esc(SERVICE[o.service]||"Outros")}</span><span class="badge">${esc(TYPE[o.type]||"Outros")}</span>
     <span class="chip ${st.chip}"><i></i>${st.label}</span>
     ${o.priority!=="normal"?`<span class="chip ${PRIORITY_CHIP[o.priority]}"><i></i>${PRIORITY_LABEL[o.priority]||esc(o.priority)}</span>`:""}
-    ${cost}</div>
+    ${km}${cost}</div>
     ${o.mechanic_notes?`<small>Notas: ${esc(o.mechanic_notes)}</small>`:""}</div>
     <div class="item-actions">${flow}<button class="btn-mini" data-edit-os="${o.id}">Editar</button></div></div>`;
   }).join(""):'<div class="empty">Nenhuma ordem de serviço.</div>';
 }
+function vehicleCard(x,btnId){
+  const restricted=x.status==="restricao"||x.status==="manutencao"||x.status==="inativo";
+  return `<div class="item"><div class="body"><b>${esc(x.plate)} · ${esc(x.model)}</b>
+  <small>${esc(x.brand||"—")}${x.year?" · "+esc(x.year):""} · ${esc(fmtKm(x.odometer_km))}</small></div>
+  <div class="item-actions"><span class="chip ${restricted?"crit":"good"}"><i></i>${esc(VSTATUS_LABEL[x.status]||"Liberado")}</span>
+  <button class="btn-mini" data-${btnId}="${x.id}">Editar</button></div></div>`;
+}
 function renderVehicles(){
-  const el=$("vehiclesList");
-  const chip={ativo:"good",manutencao:"warn",inativo:"neutral"};
-  el.innerHTML=state.vehicles.length?state.vehicles.map(x=>`<div class="item"><div class="body">
-  <b>${esc(x.plate)} · ${esc(x.model)}</b><small>${esc(x.brand||"—")} ${x.year?("· "+esc(x.year)):""}</small></div>
-  <div class="item-actions"><span class="chip ${chip[x.status]||"neutral"}"><i></i>${esc(x.status||"ativo")}</span>
-  <button class="btn-mini" data-edit-vehicle="${x.id}">Editar</button></div></div>`).join(""):'<div class="empty">Nenhum veículo cadastrado.</div>';
+  const free=state.vehicles.filter(v=>v.status!=="restricao"&&v.status!=="manutencao"&&v.status!=="inativo");
+  const restricted=state.vehicles.filter(v=>v.status==="restricao"||v.status==="manutencao"||v.status==="inativo");
+  $("vehiclesListFree").innerHTML=free.length?free.map(v=>vehicleCard(v,"edit-vehicle")).join(""):'<div class="empty">Nenhum veículo liberado.</div>';
+  $("vehiclesListRestricted").innerHTML=restricted.length?restricted.map(v=>vehicleCard(v,"edit-vehicle")).join(""):'<div class="empty">Nenhum veículo com restrição — frota toda liberada.</div>';
 }
 function renderStock(){
   const el=$("stockList");
@@ -105,15 +117,16 @@ function renderBI(){
   const orders=state.orders.filter(o=>!cutoff||new Date(o.created_at)>=cutoff);
   const lowParts=state.parts.filter(p=>num(p.quantity)<=num(p.minimum_quantity));
   const spent=orders.reduce((s,o)=>s+num(o.actual_cost),0);
+  const overdue=nextServices().filter(n=>n.remaining<=0).length;
   const kpis=[
     ["OS no período",orders.length,"ordens de serviço"],
     ["Abertas",orders.filter(o=>o.status==="aberta").length,"aguardando atendimento"],
     ["Em manutenção",orders.filter(o=>o.status==="em_manutencao").length,"na oficina agora"],
     ["Concluídas",orders.filter(o=>["concluida","liberada"].includes(o.status)).length,"inclui liberadas"],
     ["Custo realizado",brl(spent),"soma dos custos reais"],
-    ["Estoque baixo",lowParts.length,"itens abaixo do mínimo"]
+    ["Manutenções vencidas",overdue,"veículos acima do km previsto"]
   ];
-  $("biKpis").innerHTML=kpis.map(([l,v,s],i)=>`<article class="tile${i===5&&lowParts.length?" alert":""}"><span>${l}</span><strong>${v}</strong><small>${s}</small></article>`).join("");
+  $("biKpis").innerHTML=kpis.map(([l,v,s],i)=>`<article class="tile${i===5&&overdue?" alert":""}"><span>${l}</span><strong>${v}</strong><small>${s}</small></article>`).join("");
 
   const stTotal=orders.length;
   $("biStatus").innerHTML=stTotal?barRows(STATUSES.map(s=>{const count=orders.filter(o=>o.status===s.v).length;
@@ -141,6 +154,13 @@ function renderBI(){
     .sort((a,b)=>b.count-a.count).slice(0,5);
   $("biVehicles").innerHTML=top.length?barRows(top,"c1"):'<div class="bi-empty">Sem OS no período selecionado.</div>';
 
+  const next=nextServices();
+  $("biNext").innerHTML=next.length?next.map(n=>`<div class="meter-row ${n.sev}" tabindex="0" data-tip-title="${esc(n.tip)}" data-tip-sub="${esc(n.sub)}">
+  <span class="name">${esc(n.name)}</span>
+  <span class="track"><span class="fill" style="width:${n.pct}%"></span></span>
+  <span class="val">${esc(n.val)}${n.sev==="danger"?'<span class="meter-chip danger">Vencida</span>':n.sev==="warnm"?'<span class="meter-chip warnm">Perto</span>':""}</span></div>`).join("")
+  :'<div class="bi-empty">Nenhuma próxima manutenção por km registrada. Informe o km da próxima troca ao abrir a OS.</div>';
+
   const rows=state.parts.map(p=>{
     const qty=num(p.quantity),min=num(p.minimum_quantity);
     const sev=qty<=min?"danger":(min>0&&qty<=min*2)?"warnm":"ok";
@@ -153,6 +173,21 @@ function renderBI(){
   <span class="val">${fmtN(r.qty)}/${fmtN(r.min)} ${esc(r.p.unit||"un.")}
   ${r.sev==="danger"?'<span class="meter-chip danger">Abaixo do mínimo</span>':r.sev==="warnm"?'<span class="meter-chip warnm">Atenção</span>':""}</span></div>`).join("")
   :'<div class="bi-empty">Nenhuma peça cadastrada.</div>';
+}
+function nextServices(){
+  return state.vehicles.map(v=>{
+    const last=state.orders.filter(o=>String(o.vehicle_id)===String(v.id)&&o.next_km!=null)
+      .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+    if(!last) return null;
+    const next=num(last.next_km), from=num(last.current_km), odo=num(v.odometer_km);
+    const interval=Math.max(next-from,1), remaining=Math.round(next-odo);
+    const pct=Math.max(0,Math.min(100,(1-remaining/interval)*100));
+    const sev=remaining<=0?"danger":remaining<=interval*0.1?"warnm":"ok";
+    const svc=SERVICE[last.service]||"Manutenção";
+    return {name:`${v.plate} · ${svc}`,remaining,pct,sev,
+      val:remaining>0?`faltam ${fmtN(remaining)} km`:`vencida há ${fmtN(-remaining)} km`,
+      tip:`${v.plate} · ${v.model} — ${svc}`,sub:`Odômetro ${fmtKm(odo)} · previsto ${fmtKm(next)}`};
+  }).filter(Boolean).sort((a,b)=>a.remaining-b.remaining);
 }
 
 /* ===== Modal ===== */
@@ -169,19 +204,23 @@ function openModal(type,id=null,dir=null){
     $("modalTitle").textContent=o?`Editar OS #${o.id}`:"Nova ordem de serviço";
     const vOpts=state.vehicles.map(v=>[v.id,`${v.plate} · ${v.model}`]);
     const pOpts=[["","Não atribuída"],...state.profiles.map(p=>[p.id,p.full_name||"(sem nome)"])];
-    M.innerHTML=(o?"":`<p class="modal-context">Novo veículo? Cadastre na aba Veículos antes de abrir a OS.</p>`)+
-      `<div class="form-row">${select("Veículo","vehicle_id",vOpts,o?.vehicle_id)}${select("Tipo de manutenção","type",TYPES,o?.type||"corretiva")}</div>`+
+    M.innerHTML=(o?"":`<p class="modal-context">Informe o km atual e o km da próxima troca — o BI usa isso para avisar quando bater o limite.</p>`)+
+      `<div class="form-row">${select("Veículo","vehicle_id",vOpts,o?.vehicle_id)}${select("Serviço","service",SERVICES,o?.service||"troca_oleo")}</div>`+
       `<label>Descrição do problema<textarea name="description" rows="2" required>${esc(o?.description||"")}</textarea></label>`+
-      `<div class="form-row">${select("Prioridade","priority",PRIORITIES,o?.priority||"normal")}${select("Responsável","assigned_to",pOpts,o?.assigned_to||"")}</div>`+
-      `<div class="form-row">${field("Custo estimado (R$)","estimated_cost","number",false,o?`step="0.01" min="0" value="${num(o.estimated_cost)}"`:'step="0.01" min="0" placeholder="0,00"')}${field("Custo realizado (R$)","actual_cost","number",false,o?`step="0.01" min="0" value="${num(o.actual_cost)}"`:'step="0.01" min="0" placeholder="0,00"')}</div>`+
+      `<div class="form-row">${field("Km atual do veículo","current_km","number",true,o?`min="0" value="${o.current_km!=null?num(o.current_km):""}"`:'min="0" placeholder="ex.: 85000"')}${field("Km da próxima manutenção/troca","next_km","number",false,o?`min="0" value="${o.next_km!=null?num(o.next_km):""}"`:'min="0" placeholder="ex.: 95000"')}</div>`+
+      `<div class="form-row">${select("Tipo","type",TYPES,o?.type||"corretiva")}${select("Prioridade","priority",PRIORITIES,o?.priority||"normal")}</div>`+
+      `<div class="form-row">${select("Responsável","assigned_to",pOpts,o?.assigned_to||"")}${field("Custo estimado (R$)","estimated_cost","number",false,o?`step="0.01" min="0" value="${num(o.estimated_cost)}"`:'step="0.01" min="0" placeholder="0,00"')}</div>`+
+      field("Custo realizado (R$)","actual_cost","number",false,o?`step="0.01" min="0" value="${num(o.actual_cost)}"`:'step="0.01" min="0" placeholder="0,00"')+
       (o?`<div class="form-row">${select("Status","status",STATUSES.map(s=>[s.v,s.label]),o.status)}<span></span></div>
       <label>Notas do mecânico<textarea name="mechanic_notes" rows="2">${esc(o.mechanic_notes||"")}</textarea></label>`:"");
+    const vsel=M.querySelector('[name="vehicle_id"]'),kmIn=M.querySelector('[name="current_km"]');
+    if(!o&&vsel&&kmIn)vsel.addEventListener("change",()=>{const v=state.vehicles.find(x=>String(x.id)===vsel.value);if(v)kmIn.value=num(v.odometer_km)||"";});
   }else if(type==="vehicle"){
     const v=id?state.vehicles.find(x=>x.id===id):null;
     $("modalTitle").textContent=v?`Editar ${v.plate}`:"Cadastrar veículo";
     M.innerHTML=`<div class="form-row">${field("Placa","plate","text",true,v?`value="${esc(v.plate)}" style="text-transform:uppercase"`:'style="text-transform:uppercase" placeholder="ABC1D23"')}${field("Modelo","model","text",true,v?`value="${esc(v.model)}"`:"")}</div>`+
       `<div class="form-row">${field("Marca","brand","text",false,v?`value="${esc(v.brand||"")}"`:"")}${field("Ano","year","number",false,v?`value="${v.year||""}" min="1950" max="2100"`:'min="1950" max="2100"')}</div>`+
-      select("Status do veículo","vstatus",[["ativo","Ativo"],["manutencao","Em manutenção"],["inativo","Inativo"]],v?.status||"ativo");
+      `<div class="form-row">${field("Km atual (odômetro)","odometer_km","number",true,v?`min="0" value="${num(v.odometer_km)}"`:'min="0" placeholder="ex.: 85000"')}${select("Situação","vstatus",VSTATUS,v?.status||"liberado")}</div>`;
   }else if(type==="part"){
     const p=id?state.parts.find(x=>x.id===id):null;
     $("modalTitle").textContent=p?`Editar ${p.name}`:"Cadastrar peça";
@@ -201,15 +240,19 @@ async function saveModal(e){
   const data=Object.fromEntries(new FormData(e.target).entries());
   try{
     if(modalType==="os"){
-      const payload={vehicle_id:Number(data.vehicle_id),description:data.description.trim(),type:data.type,priority:data.priority,
-        assigned_to:data.assigned_to||null,estimated_cost:num(data.estimated_cost),actual_cost:num(data.actual_cost)};
+      const payload={vehicle_id:Number(data.vehicle_id),description:data.description.trim(),service:data.service,type:data.type,priority:data.priority,
+        assigned_to:data.assigned_to||null,current_km:kmOrNull(data.current_km),next_km:kmOrNull(data.next_km),
+        estimated_cost:num(data.estimated_cost),actual_cost:num(data.actual_cost)};
       if(editId){if(data.status)payload.status=data.status;payload.mechanic_notes=data.mechanic_notes?.trim()||null;
         await db.from("work_orders").update(payload).eq("id",editId);}
       else {payload.created_by=currentUser.id;payload.status="aberta";
-        await db.from("work_orders").insert(payload);}
+        await db.from("work_orders").insert(payload);
+        const v=state.vehicles.find(x=>x.id===payload.vehicle_id);
+        if(v&&payload.current_km!=null&&payload.current_km>num(v.odometer_km))
+          await db.from("vehicles").update({odometer_km:payload.current_km}).eq("id",v.id);}
     }else if(modalType==="vehicle"){
       const payload={plate:data.plate.trim().toUpperCase(),model:data.model.trim(),brand:data.brand?.trim()||null,
-        year:data.year?Number(data.year):null,status:data.vstatus};
+        year:data.year?Number(data.year):null,status:data.vstatus,odometer_km:num(data.odometer_km)};
       if(editId) await db.from("vehicles").update(payload).eq("id",editId);
       else await db.from("vehicles").insert(payload);
     }else if(modalType==="part"){
@@ -227,7 +270,7 @@ async function saveModal(e){
       await db.from("parts").update({quantity:num(p.quantity)+delta}).eq("id",p.id);
     }
     $("modal").close();await loadAll();render();say("appMsg","Registro salvo com sucesso.");
-  }catch(err){say("modalMsg",err.message);}
+  }catch(err){say("modalMsg",friendlyDbError(err).message);}
 }
 
 /* ===== Tooltip ===== */
@@ -269,6 +312,7 @@ $("loginForm").addEventListener("submit",login);
 $("modalForm").addEventListener("submit",saveModal);
 $("newOrderBtn").onclick=()=>openModal("os");
 $("newVehicleBtn").onclick=()=>openModal("vehicle");
+$("newVehicleBtn2").onclick=()=>openModal("vehicle");
 $("newPartBtn").onclick=()=>openModal("part");
 $("closeModal").onclick=()=>$("modal").close();
 $("biPeriod").onchange=renderBI;
