@@ -4,6 +4,7 @@
   "private": true,
   "description": "FleetCare - controle online de manutenção de frota",
   "scripts": {
+    "start": "node server.js",
     "build": "echo 'Arquivos web prontos em www/'",
     "android:init": "cap add android",
     "android:sync": "cap sync android",
