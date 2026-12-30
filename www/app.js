@@ -25,6 +25,11 @@ const PRIORITIES = [["normal","Normal"],["alta","Alta"],["urgente","Urgente"]];
 const PRIORITY_CHIP = {normal:"neutral",alta:"warn",urgente:"crit"};
 const PRIORITY_LABEL = Object.fromEntries(PRIORITIES);
 function requireDb(){if(!db) throw new Error("Configure a URL e a chave anon do Supabase no arquivo www/config.js antes de usar.");}
+function friendlyDbError(err){
+  if(err&&(err.code==="PGRST205"||/Could not find the table|schema cache/i.test(err.message||"")))
+    return new Error("Banco de dados não configurado: abra o SQL Editor no painel do Supabase e execute o arquivo supabase/schema.sql. Depois recarregue o app.");
+  return err;
+}
 
 async function loadAll(){
   const [o,v,p,pr] = await Promise.all([
@@ -33,9 +38,9 @@ async function loadAll(){
     db.from("parts").select("*").order("name"),
     db.from("profiles").select("id,full_name,role").order("full_name")
   ]);
-  if(o.error) throw o.error; if(v.error) throw v.error; if(p.error) throw p.error;
+  if(o.error) throw friendlyDbError(o.error); if(v.error) throw friendlyDbError(v.error); if(p.error) throw friendlyDbError(p.error);
   state.orders=o.data||[]; state.vehicles=v.data||[]; state.parts=p.data||[];
-  state.profiles=pr.data||[]; // se falhar a leitura de perfis, segue sem atribuição
+  state.profiles=pr.error?[]:(pr.data||[]); // sem leitura de perfis, segue sem atribuição
 }
 
 function render(){
@@ -243,7 +248,7 @@ document.addEventListener("click",async e=>{
   const flow=e.target.closest("[data-flow]");
   if(flow){const [id,status]=flow.dataset.flow.split("|");
     try{await db.from("work_orders").update({status}).eq("id",Number(id));await loadAll();render();say("appMsg","Status atualizado.");}
-    catch(err){say("appMsg",err.message);}return;}
+    catch(err){say("appMsg",friendlyDbError(err).message);}return;}
   const edOs=e.target.closest("[data-edit-os]");if(edOs)return openModal("os",Number(edOs.dataset.editOs));
   const edV=e.target.closest("[data-edit-vehicle]");if(edV)return openModal("vehicle",Number(edV.dataset.editVehicle));
   const edP=e.target.closest("[data-edit-part]");if(edP)return openModal("part",Number(edP.dataset.editPart));
@@ -254,9 +259,11 @@ document.addEventListener("click",async e=>{
 async function login(e){e.preventDefault();try{requireDb();say("loginMsg","Entrando...");const {data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(error)throw error;currentUser=data.user;await showApp();}catch(err){say("loginMsg",err.message);}}
 async function showApp(){
   $("login").classList.add("hidden");$("main").classList.remove("hidden");
-  const {data}=await db.from("profiles").select("*").eq("id",currentUser.id).maybeSingle();profile=data;
-  say("userRole",data?`Perfil: ${data.role==="admin"?"Administrador":"Mecânico"} · edição liberada para todos`:"Perfil ainda não configurado");
-  try{await loadAll();render();}catch(err){say("appMsg",err.message);}
+  const {data,error}=await db.from("profiles").select("*").eq("id",currentUser.id).maybeSingle();profile=data;
+  say("userRole",data?`Perfil: ${data.role==="admin"?"Administrador":"Mecânico"} · edição liberada para todos`
+    :error?"Não foi possível ler seu perfil no banco — verifique a configuração do Supabase."
+    :"Perfil não cadastrado: insira seu UUID na tabela profiles (passo 4 do README) e faça login novamente.");
+  try{await loadAll();render();}catch(err){say("appMsg",friendlyDbError(err).message);}
 }
 $("loginForm").addEventListener("submit",login);
 $("modalForm").addEventListener("submit",saveModal);
