@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>FleetCare</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <main id="app">
+    <section id="login" class="login-wrap">
+      <div class="brand-mark">F</div>
+      <p class="eyebrow">GESTÃO DE MANUTENÇÃO</p>
+      <h1>FleetCare</h1>
+      <p class="muted">Sua frota em boas mãos.</p>
+      <form id="loginForm" class="panel login-panel">
+        <label>E-mail<input id="email" type="email" autocomplete="username" required placeholder="seu@email.com"></label>
+        <label>Senha<input id="password" type="password" autocomplete="current-password" required placeholder="Sua senha"></label>
+        <button class="primary" type="submit">Entrar</button>
+        <p id="loginMsg" class="message"></p>
+      </form>
+      <small>O administrador cria os acessos pelo painel de autenticação do Supabase.</small>
+    </section>
+
+    <section id="main" class="hidden">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark small">F</span><div><b>FleetCare</b><small>Manutenção inteligente</small></div></div>
+        <button id="logout" class="ghost">Sair</button>
+      </header>
+      <div class="page">
+        <div class="welcome"><div><p class="eyebrow">PAINEL DE CONTROLE</p><h1 id="greeting">Visão geral</h1><p class="muted" id="userRole"></p></div><span class="online"><i></i> Online</span></div>
+        <div class="stats">
+          <article class="stat"><span>Veículos</span><strong id="vehiclesCount">—</strong><small>Cadastrados</small></article>
+          <article class="stat"><span>OS abertas</span><strong id="openCount">—</strong><small>Aguardando conclusão</small></article>
+          <article class="stat"><span>Em manutenção</span><strong id="maintenanceCount">—</strong><small>Na oficina</small></article>
+        </div>
+
+        <nav class="tabs">
+          <button class="tab active" data-tab="orders">Ordens de serviço</button>
+          <button class="tab" data-tab="vehicles">Veículos</button>
+          <button class="tab" data-tab="stock">Estoque</button>
+        </nav>
+
+        <section id="orders" class="tab-content">
+          <div class="section-head"><div><h2>Ordens de serviço</h2><p class="muted">Acompanhe as manutenções da frota.</p></div><button id="newOrderBtn" class="primary compact">+ Nova OS</button></div>
+          <div id="ordersList" class="list"><div class="empty">Carregando ordens...</div></div>
+        </section>
+        <section id="vehicles" class="tab-content hidden">
+          <div class="section-head"><div><h2>Veículos</h2><p class="muted">Cadastro independente da frota.</p></div><button id="newVehicleBtn" class="primary compact">+ Veículo</button></div>
+          <div id="vehiclesList" class="list"><div class="empty">Carregando veículos...</div></div>
+        </section>
+        <section id="stock" class="tab-content hidden">
+          <div class="section-head"><div><h2>Estoque de peças</h2><p class="muted">Controle de itens e quantidades.</p></div><button id="newPartBtn" class="primary compact">+ Peça</button></div>
+          <div id="stockList" class="list"><div class="empty">Carregando estoque...</div></div>
+        </section>
+        <p id="appMsg" class="message"></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="modal">
+    <form id="modalForm" method="dialog">
+      <div class="modal-head"><h2 id="modalTitle">Novo registro</h2><button type="button" id="closeModal" class="ghost">✕</button></div>
+      <div id="modalFields"></div>
+      <button class="primary full" type="submit">Salvar</button>
+      <p id="modalMsg" class="message"></p>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

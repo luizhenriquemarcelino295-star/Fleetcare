@@ -1,0 +1,28 @@
+const cfg = window.FLEETCARE_CONFIG || {};
+const configured = cfg.supabaseUrl && cfg.supabaseAnonKey &&
+  !cfg.supabaseUrl.includes("COLE_AQUI") && !cfg.supabaseAnonKey.includes("COLE_AQUI");
+const db = configured && window.supabase ? window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey) : null;
+let currentUser = null, profile = null, modalType = null;
+const $ = id => document.getElementById(id);
+const say = (id,msg) => $(id).textContent = msg || "";
+function escapeHtml(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function requireDb(){if(!db) throw new Error("Configure a URL e a chave anon do Supabase no arquivo www/config.js antes de usar.");}
+async function login(e){e.preventDefault();try{requireDb();say("loginMsg","Entrando...");const {data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(error)throw error;currentUser=data.user;await showApp();}catch(err){say("loginMsg",err.message);}}
+async function showApp(){ $("login").classList.add("hidden");$("main").classList.remove("hidden");const {data}=await db.from("profiles").select("*").eq("id",currentUser.id).maybeSingle();profile=data;say("userRole",data?`Perfil: ${data.role==="admin"?"Administrador":"Mecânico"}`:"Perfil ainda não configurado");await refresh();}
+async function refresh(){try{const [v,o,p]=await Promise.all([db.from("vehicles").select("*").order("created_at",{ascending:false}),db.from("work_orders").select("*, vehicles(plate,model)").order("created_at",{ascending:false}),db.from("parts").select("*").order("name")]);if(v.error)throw v.error;if(o.error)throw o.error;if(p.error)throw p.error;
+$("vehiclesCount").textContent=v.data.length;$("openCount").textContent=o.data.filter(x=>!["concluida","liberada"].includes(x.status)).length;$("maintenanceCount").textContent=o.data.filter(x=>x.status==="em_manutencao").length;
+$("vehiclesList").innerHTML=v.data.length?v.data.map(x=>`<div class="item"><div><b>${escapeHtml(x.plate)} · ${escapeHtml(x.model)}</b><small>${escapeHtml(x.brand||"")} ${escapeHtml(x.year||"")}</small></div><span class="pill">${escapeHtml(x.status||"Ativo")}</span></div>`).join(""):'<div class="empty">Nenhum veículo cadastrado.</div>';
+$("ordersList").innerHTML=o.data.length?o.data.map(x=>`<div class="item"><div><b>OS #${x.id} · ${escapeHtml(x.vehicles?.plate||"Veículo")}</b><small>${escapeHtml(x.description)} · ${new Date(x.created_at).toLocaleDateString("pt-BR")}</small></div><span class="pill">${escapeHtml(x.status.replaceAll("_"," "))}</span></div>`).join(""):'<div class="empty">Nenhuma ordem de serviço.</div>';
+$("stockList").innerHTML=p.data.length?p.data.map(x=>`<div class="item"><div><b>${escapeHtml(x.name)}</b><small>${escapeHtml(x.code||"Sem código")}</small></div><span class="pill">${x.quantity} ${escapeHtml(x.unit||"un.")}</span></div>`).join(""):'<div class="empty">Nenhuma peça cadastrada.</div>';
+}catch(err){say("appMsg",err.message);}}
+function field(label,name,type="text",required=true){return `<label>${label}<input name="${name}" type="${type}" ${required?"required":""}></label>`;}
+function openModal(type){modalType=type;const admin=profile?.role==="admin";if(!admin){say("appMsg","Somente o administrador pode cadastrar veículos e peças. Mecânicos podem abrir ordens de serviço.");if(type!=="order")return;}
+$("modalTitle").textContent=type==="vehicle"?"Cadastrar veículo":type==="part"?"Cadastrar peça":"Abrir ordem de serviço";
+$("modalFields").innerHTML=type==="vehicle"?field("Placa","plate")+field("Modelo","model")+field("Marca","brand", "text",false)+field("Ano","year","number",false):type==="part"?field("Nome da peça","name")+field("Código","code","text",false)+field("Quantidade","quantity","number")+field("Unidade","unit"):field("ID do veículo","vehicle_id","number")+field("Descrição do problema","description")+`<label>Prioridade<select name="priority"><option>normal</option><option>alta</option><option>urgente</option></select></label>`;
+$("modalMsg").textContent="";$("modal").showModal();}
+async function saveModal(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());try{let table,payload;if(modalType==="vehicle"){table="vehicles";payload={...data,year:data.year?Number(data.year):null};}else if(modalType==="part"){table="parts";payload={...data,quantity:Number(data.quantity)};}else{table="work_orders";payload={...data,vehicle_id:Number(data.vehicle_id),created_by:currentUser.id,status:"aberta"};}
+const {error}=await db.from(table).insert(payload);if(error)throw error;$("modal").close();e.target.reset();await refresh();say("appMsg","Registro salvo com sucesso.");}catch(err){say("modalMsg",err.message);}}
+$("loginForm").addEventListener("submit",login);$("modalForm").addEventListener("submit",saveModal);$("newOrderBtn").onclick=()=>openModal("order");$("newVehicleBtn").onclick=()=>openModal("vehicle");$("newPartBtn").onclick=()=>openModal("part");$("closeModal").onclick=()=>$("modal").close();
+$("logout").onclick=async()=>{await db.auth.signOut();currentUser=null;$("main").classList.add("hidden");$("login").classList.remove("hidden");};
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));document.querySelectorAll(".tab-content").forEach(x=>x.classList.add("hidden"));b.classList.add("active");$(b.dataset.tab).classList.remove("hidden");});
+(async()=>{if(!db){say("loginMsg","Configuração pendente: conecte um projeto Supabase para habilitar o acesso online.");return;}const {data}=await db.auth.getSession();if(data.session){currentUser=data.session.user;await showApp();}})();

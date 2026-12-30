@@ -1,0 +1,6 @@
+{
+  "appId": "br.com.fleetcare.app",
+  "appName": "FleetCare",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
